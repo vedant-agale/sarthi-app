@@ -10,10 +10,9 @@ import { InstantDropModal, ClipItem } from '@/components/InstantDropModal';
 import { BikeVaultCard } from '@/components/BikeVaultCard';
 import { MoneyRadarCard } from '@/components/MoneyRadarCard';
 import { NightDebriefModal } from '@/components/NightDebriefModal';
+import { DeskHudModal } from '@/components/DeskHudModal';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
-import { DeskHudModal } from '@/components/DeskHudModal';
-import { Monitor } from 'lucide-react';
 import { 
   Check, 
   Flame, 
@@ -39,14 +38,13 @@ import {
   ArrowDownLeft,
   WifiOff,
   Bell,
-  Command,
   Play,
   Clipboard,
   Receipt,
-  Film,
   Bot,
   Shield,
-  Moon
+  Moon,
+  Monitor
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -122,7 +120,6 @@ const MANUAL_CATEGORIES = [
 ];
 
 export default function Home() {
-  const [isDeskHudOpen, setIsDeskHudOpen] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
   useEffect(() => setIsMounted(true), []);
 
@@ -130,16 +127,24 @@ export default function Home() {
   const [isClipOpen, setIsClipOpen] = useState(false);
   const [isVoiceAssistantOpen, setIsVoiceAssistantOpen] = useState(false);
   const [isNightDebriefOpen, setIsNightDebriefOpen] = useState(false);
+  const [isDeskHudOpen, setIsDeskHudOpen] = useState(false);
   const [focusTask, setFocusTask] = useState<Task | null>(null);
   const universalInputRef = useRef<HTMLInputElement>(null);
 
   const [streakShields, setStreakShields] = useState<number>(1);
+  const [khaataViewMode, setKhaataViewMode] = useState<'month' | 'all'>('month');
+  const [monthlyBudget, setMonthlyBudget] = useState<number>(5000);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const savedShields = localStorage.getItem('sarthi_streak_shields');
       if (savedShields !== null) {
         setStreakShields(parseInt(savedShields, 10));
+      }
+      const savedBudget = localStorage.getItem('sarthi_monthly_budget');
+      if (savedBudget !== null) {
+        const parsed = parseFloat(savedBudget);
+        if (!isNaN(parsed) && parsed > 0) setMonthlyBudget(parsed);
       }
     }
   }, []);
@@ -150,6 +155,14 @@ export default function Home() {
     if (typeof window !== 'undefined') {
       localStorage.setItem('sarthi_streak_shields', String(finalCount));
     }
+  };
+
+  const handleUpdateMonthlyBudget = (newBudget: number) => {
+    setMonthlyBudget(newBudget);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('sarthi_monthly_budget', String(newBudget));
+    }
+    triggerBanner('Budget Updated 💰', `Monthly limit ₹${newBudget.toLocaleString('en-IN')} set ho gaya.`, 'success');
   };
 
   useEffect(() => {
@@ -185,8 +198,8 @@ export default function Home() {
   const [khaataRecords, setKhaataRecords] = useState<KhaataRecord[]>([]);
   const [khaataName, setKhaataName] = useState('');
   const [khaataAmount, setKhaataAmount] = useState('');
-  const [khaataType, setKhaataType] = useState<'lena' | 'dena' | 'kharcha'>('lena');
-  const [khaataDueDate, setKhaataDueDate] = useState('');
+  const [khaataType, setKhaataType] = useState<'lena' | 'dena' | 'kharcha'>('kharcha');
+  const [khaataDueDate, setKhaataDueDate] = useState(getDeviceDate());
   const [khaataNote, setKhaataNote] = useState('');
 
   const [editingKhaata, setEditingKhaata] = useState<KhaataRecord | null>(null);
@@ -217,7 +230,6 @@ export default function Home() {
     setTimeout(() => setBanner(null), 4500);
   };
 
-  // Duplicate Check: agar category duplicate hai to extra ko delete allow karo
   const isProtectedTask = (task: Task) => {
     if (!DEFAULT_CATEGORIES.includes(task.category)) return false;
     const count = tasks.filter(t => t.category === task.category && t.target_date === task.target_date).length;
@@ -409,11 +421,9 @@ export default function Home() {
     }
   };
 
-  // Auto-deduplication & Smart Lifecycle Engine
   const processDailyLifecycle = async (allTasks: Task[]) => {
     const today = getDeviceDate();
 
-    // 1. Database Cleanup: Duplicate default tasks ko delete karna
     const todaysTasks = allTasks.filter(t => t.target_date === today);
     const seenCategories = new Set<string>();
     const duplicateIdsToDelete: string[] = [];
@@ -434,7 +444,6 @@ export default function Home() {
       saveTasksState(allTasks);
     }
 
-    // 2. Sirf Custom / Personal tasks ko carry-forward karna (Defaults roz fresh aate hain)
     const overdueTasks = allTasks.filter(
       t => !t.is_completed && t.target_date < today && !DEFAULT_CATEGORIES.includes(t.category)
     );
@@ -448,7 +457,6 @@ export default function Home() {
       }
     }
 
-    // 3. Agar aaj ke din koi mandatory routine missing ho tabhi insert karna
     const currentTodayCategories = new Set(
       allTasks.filter(t => t.target_date === today).map(t => t.category)
     );
@@ -831,7 +839,7 @@ export default function Home() {
     };
 
     setKhaataRecords([newRecord, ...khaataRecords]);
-    triggerBanner('Bike Gullak Updated! 🏍️', `+₹${amount} bike fund me jud gaya!`, 'success');
+    triggerBanner('Bike Gullak Updated! 🏍️', `+₹${amount.toLocaleString('en-IN')} bike fund me jud gaya!`, 'success');
 
     if (navigator.onLine) {
       const { error } = await supabase.from('khaata_records').insert([newRecord]);
@@ -853,12 +861,14 @@ export default function Home() {
       ? `${KHARCHA_TAG} ${khaataNote.trim() || 'Daily Spend'}`.trim()
       : khaataNote.trim() || null;
 
+    const entryDate = khaataDueDate || todayStr;
+
     const newRecord: KhaataRecord = {
       id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'offline_k_' + Date.now(),
       person_name: khaataName.trim(),
       amount: parseFloat(khaataAmount),
       type: isKharcha ? 'dena' : khaataType,
-      due_date: isKharcha ? todayStr : (khaataDueDate || todayStr),
+      due_date: entryDate,
       note: finalNote,
       is_settled: false
     };
@@ -866,11 +876,11 @@ export default function Home() {
     setKhaataRecords([newRecord, ...khaataRecords]);
     setKhaataName('');
     setKhaataAmount('');
-    setKhaataDueDate('');
+    setKhaataDueDate(getDeviceDate());
     setKhaataNote('');
     triggerBanner(
       isKharcha ? 'Kharcha Logged 💸' : 'Record Saved',
-      isKharcha ? `₹${newRecord.amount} kharcha note ho gaya.` : 'Hisaab diary me save ho gaya.',
+      isKharcha ? `₹${newRecord.amount.toLocaleString('en-IN')} kharcha note ho gaya.` : 'Hisaab diary me save ho gaya.',
       'success'
     );
 
@@ -966,7 +976,7 @@ export default function Home() {
 
     setEditingKhaata(modified);
     setPartialAmount('');
-    triggerBanner('Adjusted', `Naya balance: ₹${newAmt}`, 'info');
+    triggerBanner('Adjusted', `Naya balance: ₹${newAmt.toLocaleString('en-IN')}`, 'info');
   };
 
   const onTouchStartCard = (task: Task, e: React.TouchEvent) => {
@@ -1073,6 +1083,27 @@ export default function Home() {
       .reduce((acc, cur) => acc + Number(cur.amount), 0);
   }, [bikeSavingLogs, currentMonthKey]);
 
+  // Displayed Khaata Totals (Synced with khaataViewMode)
+  const displayedLena = khaataViewMode === 'month' ? monthLena : allTimeLena;
+  const displayedDena = khaataViewMode === 'month' ? monthDena : allTimeDena;
+  const displayedKharcha = khaataViewMode === 'month' ? monthKharcha : allTimeKharcha;
+
+  // Filtered Khaata List (Synced with khaataViewMode + khaataType)
+  const filteredKhaataList = useMemo(() => {
+    return ledgerOnlyRecords.filter(r => {
+      const isKharcha = r.note?.startsWith(KHARCHA_TAG);
+      const matchesType = khaataType === 'kharcha'
+        ? isKharcha && !r.is_settled
+        : !isKharcha && r.type === khaataType && !r.is_settled;
+      if (!matchesType) return false;
+
+      if (khaataViewMode === 'month') {
+        return r.due_date?.startsWith(currentMonthKey);
+      }
+      return true;
+    });
+  }, [ledgerOnlyRecords, khaataType, khaataViewMode, currentMonthKey]);
+
   // UI Deduplication Filter for Today's Focus List
   const sortedTodayTasks = useMemo(() => {
     const list = tasks.filter(t => t.target_date === todayStr);
@@ -1161,7 +1192,7 @@ export default function Home() {
   const historyTasks = tasks.filter(t => t.is_completed);
 
   return (
-    <main className="min-h-screen bg-black text-white px-4 py-6 sm:py-10 max-w-md mx-auto font-sans antialiased overflow-x-hidden select-none pb-24">
+    <main className="min-h-screen bg-black text-white px-4 sm:px-6 py-6 sm:py-8 max-w-md md:max-w-2xl lg:max-w-5xl mx-auto font-sans antialiased overflow-x-hidden select-none pb-24">
       
       {banner && (
         <div className="fixed top-4 inset-x-0 mx-auto max-w-xs px-4 z-50 animate-in fade-in slide-in-from-top-3">
@@ -1188,201 +1219,203 @@ export default function Home() {
         </div>
       )}
 
-      {/* Decluttered Header */}
-      <header className="flex justify-between items-center mb-5">
-        <div>
-          <span className="text-[10px] font-bold tracking-widest uppercase text-amber-500">Autonomous Assistant</span>
-          <h1 className="text-2xl font-black tracking-tight text-white">SARTHI</h1>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          {!isOnline && (
-            <div className="flex items-center gap-1 bg-amber-500/15 border border-amber-500/30 text-amber-400 px-2.5 py-1 rounded-full text-[10px] font-bold">
-              <WifiOff className="w-3 h-3" />
-            </div>
-          )}
-
-          {/* 🌙 Night Debrief (Sirf Shaam 8 PM ke baad appear hoga) */}
-          {isMounted && currentTime.getHours() >= 20 && (
-            <button
-              onClick={() => setIsNightDebriefOpen(true)}
-              className="p-2 rounded-full bg-neutral-900 border border-white/10 text-indigo-400 hover:text-white active:scale-95 transition"
-              title="Night Debrief"
-            >
-              <Moon className="w-4 h-4 fill-indigo-400/20" />
-            </button>
-          )}
-
-          {/* 🖥️ Standby Desk HUD Trigger */}
-{isMounted && (
-  <button
-    onClick={() => setIsDeskHudOpen(true)}
-    className="p-2 rounded-full bg-neutral-900 border border-white/10 text-neutral-400 hover:text-amber-400 hover:border-amber-500/30 active:scale-95 transition"
-    title="Standby Desk HUD (Ambient Clock & Focus)"
-  >
-    <Monitor className="w-4 h-4" />
-  </button>
-)}
-
-          {/* 🤖 Voice Assistant */}
-          {isMounted && (
-            <button
-              onClick={() => setIsVoiceAssistantOpen(true)}
-              className="p-2 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500 hover:text-black active:scale-95 transition shadow-sm"
-              title="Talk to SARTHI"
-            >
-              <Bot className="w-4 h-4" />
-            </button>
-          )}
-
-          {/* 📋 Instant Drop Clipboard */}
-          {isMounted && (
-            <button
-              onClick={() => setIsClipOpen(true)}
-              className="relative p-2 rounded-full bg-neutral-900 border border-white/10 text-neutral-300 hover:text-white active:scale-95 transition"
-              title="Instant Drop Clipboard"
-            >
-              <Clipboard className="w-4 h-4 text-emerald-400" />
-              {clipItems.length > 0 && (
-                <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-emerald-500 text-black text-[8px] font-black flex items-center justify-center">
-                  {clipItems.length}
-                </span>
-              )}
-            </button>
-          )}
-
-          {/* 🔔 Notification Bell (Sirf tab dikhega jab off ho) */}
-          {!notificationsAllowed && (
-            <button 
-              onClick={handleNotificationClick}
-              className="p-2 rounded-full bg-neutral-900 border border-amber-500/30 text-amber-400 animate-pulse active:scale-95 transition"
-              title="Enable Alerts"
-            >
-              <Bell className="w-4 h-4" />
-            </button>
-          )}
-
-          {/* 🛡️ Streak & Shield Unified Capsule */}
-          <div 
-            onClick={() => triggerBanner('Streak Status 🔥', `${sortedTodayTasks.filter(t => t.is_completed).length}/${sortedTodayTasks.length} tasks done. Active Shields: ${streakShields}`, 'info')}
-            className="flex items-center gap-1.5 bg-neutral-900/90 border border-white/10 px-2.5 py-1.5 rounded-full text-xs font-mono cursor-pointer active:scale-95 transition"
-          >
-            <div className="flex items-center gap-1">
-              <Flame className="w-3.5 h-3.5 text-orange-500 fill-orange-500" />
-              <span className="font-bold text-white">{sortedTodayTasks.filter(t => t.is_completed).length}</span>
-              <span className="text-neutral-500 text-[10px]">/{sortedTodayTasks.length}</span>
-            </div>
-            {streakShields > 0 && (
-              <>
-                <span className="text-neutral-600 font-sans">•</span>
-                <div className="flex items-center gap-0.5 text-amber-400 text-[10px] font-bold">
-                  <Shield className="w-3 h-3 fill-amber-400/20" />
-                  <span>{streakShields}</span>
-                </div>
-              </>
-            )}
+      {/* Top Cockpit Bar */}
+      <div className="max-w-2xl mx-auto">
+        <header className="flex justify-between items-center mb-5">
+          <div>
+            <span className="text-[10px] font-bold tracking-widest uppercase text-amber-500">Autonomous Assistant</span>
+            <h1 className="text-2xl font-black tracking-tight text-white">SARTHI</h1>
           </div>
+
+          <div className="flex items-center gap-1.5">
+            {!isOnline && (
+              <div className="flex items-center gap-1 bg-amber-500/15 border border-amber-500/30 text-amber-400 px-2.5 py-1 rounded-full text-[10px] font-bold">
+                <WifiOff className="w-3 h-3" />
+              </div>
+            )}
+
+            {/* Standby Desk HUD */}
+            {isMounted && (
+              <button
+                onClick={() => setIsDeskHudOpen(true)}
+                className="p-2 rounded-full bg-neutral-900 border border-white/10 text-neutral-400 hover:text-amber-400 hover:border-amber-500/30 active:scale-95 transition"
+                title="Standby Desk HUD"
+              >
+                <Monitor className="w-4 h-4" />
+              </button>
+            )}
+
+            {/* Night Debrief (After 8 PM) */}
+            {isMounted && currentTime.getHours() >= 20 && (
+              <button
+                onClick={() => setIsNightDebriefOpen(true)}
+                className="p-2 rounded-full bg-neutral-900 border border-white/10 text-indigo-400 hover:text-white active:scale-95 transition"
+                title="Night Debrief"
+              >
+                <Moon className="w-4 h-4 fill-indigo-400/20" />
+              </button>
+            )}
+
+            {/* Voice Assistant */}
+            {isMounted && (
+              <button
+                onClick={() => setIsVoiceAssistantOpen(true)}
+                className="p-2 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500 hover:text-black active:scale-95 transition shadow-sm"
+                title="Talk to SARTHI"
+              >
+                <Bot className="w-4 h-4" />
+              </button>
+            )}
+
+            {/* Instant Drop Clipboard */}
+            {isMounted && (
+              <button
+                onClick={() => setIsClipOpen(true)}
+                className="relative p-2 rounded-full bg-neutral-900 border border-white/10 text-neutral-300 hover:text-white active:scale-95 transition"
+                title="Instant Drop Clipboard"
+              >
+                <Clipboard className="w-4 h-4 text-emerald-400" />
+                {clipItems.length > 0 && (
+                  <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-emerald-500 text-black text-[8px] font-black flex items-center justify-center">
+                    {clipItems.length}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {/* Notification Bell (Only if off) */}
+            {!notificationsAllowed && (
+              <button 
+                onClick={handleNotificationClick}
+                className="p-2 rounded-full bg-neutral-900 border border-amber-500/30 text-amber-400 animate-pulse active:scale-95 transition"
+                title="Enable Alerts"
+              >
+                <Bell className="w-4 h-4" />
+              </button>
+            )}
+
+            {/* Streak & Shield Unified Capsule */}
+            <div 
+              onClick={() => triggerBanner('Streak Status 🔥', `${sortedTodayTasks.filter(t => t.is_completed).length}/${sortedTodayTasks.length} tasks done. Active Shields: ${streakShields}`, 'info')}
+              className="flex items-center gap-1.5 bg-neutral-900/90 border border-white/10 px-2.5 py-1.5 rounded-full text-xs font-mono cursor-pointer active:scale-95 transition"
+            >
+              <div className="flex items-center gap-1">
+                <Flame className="w-3.5 h-3.5 text-orange-500 fill-orange-500" />
+                <span className="font-bold text-white">{sortedTodayTasks.filter(t => t.is_completed).length}</span>
+                <span className="text-neutral-500 text-[10px]">/{sortedTodayTasks.length}</span>
+              </div>
+              {streakShields > 0 && (
+                <>
+                  <span className="text-neutral-600 font-sans">•</span>
+                  <div className="flex items-center gap-0.5 text-amber-400 text-[10px] font-bold">
+                    <Shield className="w-3 h-3 fill-amber-400/20" />
+                    <span>{streakShields}</span>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Daily Intel + RPG XP Card */}
+        <div className="mb-4">
+          <DailyIntelCard
+            tasks={tasks}
+            khaataRecords={khaataRecords}
+            todayStr={todayStr}
+            naamJapCount={japCount}
+          />
         </div>
-      </header>
 
-      {/* Daily Intel + RPG XP Card */}
-      <div className="mb-4">
-        <DailyIntelCard
-          tasks={tasks}
-          khaataRecords={khaataRecords}
-          todayStr={todayStr}
-          naamJapCount={japCount}
-        />
-      </div>
+        {/* Smart Universal Input Bar */}
+        <div className="mb-5">
+          <UniversalInput
+            inputRef={universalInputRef}
+            todayStr={todayStr}
+            onAddTask={async (tData) => {
+              const normCat = tData.category.toLowerCase().replace(/[^a-z0-9]/g, '_');
+              const isCreator = normCat.includes('editing') || normCat.includes('work') || normCat.includes('project');
+              const finalTitle = isCreator && !/^\[(IDEA|SHOOT|EDIT|READY)\]/i.test(tData.title)
+                ? `[IDEA] ${tData.title}`
+                : tData.title;
 
-      {/* Smart Universal Input Bar */}
-      <div className="mb-5">
-        <UniversalInput
-          inputRef={universalInputRef}
-          todayStr={todayStr}
-          onAddTask={async (tData) => {
-            const normCat = tData.category.toLowerCase().replace(/[^a-z0-9]/g, '_');
-            const isCreator = normCat.includes('editing') || normCat.includes('work') || normCat.includes('project');
-            const finalTitle = isCreator && !/^\[(IDEA|SHOOT|EDIT|READY)\]/i.test(tData.title)
-              ? `[IDEA] ${tData.title}`
-              : tData.title;
+              const newTask: Task = {
+                id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'offline_' + Date.now(),
+                title: finalTitle,
+                category: normCat,
+                target_date: tData.target_date,
+                due_time: tData.target_time || null,
+                is_completed: false,
+                carry_forward_count: 0
+              };
+              saveTasksState([newTask, ...tasks]);
 
-            const newTask: Task = {
-              id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'offline_' + Date.now(),
-              title: finalTitle,
-              category: normCat,
-              target_date: tData.target_date,
-              due_time: tData.target_time || null,
-              is_completed: false,
-              carry_forward_count: 0
-            };
-            saveTasksState([newTask, ...tasks]);
+              if (navigator.onLine) {
+                await supabase.from('tasks').insert([newTask]);
+              } else {
+                enqueueOfflineAction({ id: newTask.id, type: 'insert', table: 'tasks', payload: newTask });
+              }
+            }}
+            onAddKhaata={async (kData) => {
+              if (kData.type === 'bike') {
+                await handleAddBikeSaving(kData.amount, kData.person_name);
+                return;
+              }
+              const isKharcha = kData.type === 'kharcha';
+              const newKhaata: KhaataRecord = {
+                id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'offline_k_' + Date.now(),
+                person_name: kData.person_name,
+                amount: kData.amount,
+                type: isKharcha ? 'dena' : kData.type,
+                note: isKharcha ? `${KHARCHA_TAG} ${kData.note}` : (kData.note || null),
+                due_date: kData.due_date || todayStr,
+                is_settled: false
+              };
+              setKhaataRecords([newKhaata, ...khaataRecords]);
 
-            if (navigator.onLine) {
-              await supabase.from('tasks').insert([newTask]);
-            } else {
-              enqueueOfflineAction({ id: newTask.id, type: 'insert', table: 'tasks', payload: newTask });
-            }
-          }}
-          onAddKhaata={async (kData) => {
-            if (kData.type === 'bike') {
-              await handleAddBikeSaving(kData.amount, kData.person_name);
-              return;
-            }
-            const isKharcha = kData.type === 'kharcha';
-            const newKhaata: KhaataRecord = {
-              id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'offline_k_' + Date.now(),
-              person_name: kData.person_name,
-              amount: kData.amount,
-              type: isKharcha ? 'dena' : kData.type,
-              note: isKharcha ? `${KHARCHA_TAG} ${kData.note}` : (kData.note || null),
-              due_date: kData.due_date || todayStr,
-              is_settled: false
-            };
-            setKhaataRecords([newKhaata, ...khaataRecords]);
+              if (navigator.onLine) {
+                await supabase.from('khaata_records').insert([newKhaata]);
+              } else {
+                enqueueOfflineAction({ id: newKhaata.id, type: 'insert', table: 'khaata_records', payload: newKhaata });
+              }
+            }}
+            onSuccess={(msg) => triggerBanner('Quick Saved', msg, 'success')}
+          />
+        </div>
 
-            if (navigator.onLine) {
-              await supabase.from('khaata_records').insert([newKhaata]);
-            } else {
-              enqueueOfflineAction({ id: newKhaata.id, type: 'insert', table: 'khaata_records', payload: newKhaata });
-            }
-          }}
-          onSuccess={(msg) => triggerBanner('Quick Saved', msg, 'success')}
-        />
-      </div>
-
-      {/* Module Switcher */}
-      <div className="grid grid-cols-3 bg-neutral-900/90 p-1 rounded-2xl border border-white/10 text-xs font-semibold mb-5">
-        <button
-          onClick={() => setCurrentModule('routine')}
-          className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
-            currentModule === 'routine' ? 'bg-neutral-800 text-white shadow-sm' : 'text-neutral-400'
-          }`}
-        >
-          <Calendar className="w-3.5 h-3.5 text-amber-400" /> Routine
-        </button>
-        <button
-          onClick={() => setCurrentModule('bazaar')}
-          className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
-            currentModule === 'bazaar' ? 'bg-neutral-800 text-white shadow-sm' : 'text-neutral-400'
-          }`}
-        >
-          <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" /> Bazaar
-        </button>
-        <button
-          onClick={() => setCurrentModule('khaata')}
-          className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
-            currentModule === 'khaata' ? 'bg-neutral-800 text-white shadow-sm' : 'text-neutral-400'
-          }`}
-        >
-          <Wallet className="w-3.5 h-3.5 text-blue-400" /> Khaata
-        </button>
+        {/* Module Switcher */}
+        <div className="grid grid-cols-3 bg-neutral-900/90 p-1 rounded-2xl border border-white/10 text-xs font-semibold mb-6">
+          <button
+            onClick={() => setCurrentModule('routine')}
+            className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
+              currentModule === 'routine' ? 'bg-neutral-800 text-white shadow-sm' : 'text-neutral-400'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5 text-amber-400" /> Routine
+          </button>
+          <button
+            onClick={() => setCurrentModule('bazaar')}
+            className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
+              currentModule === 'bazaar' ? 'bg-neutral-800 text-white shadow-sm' : 'text-neutral-400'
+            }`}
+          >
+            <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" /> Bazaar
+          </button>
+          <button
+            onClick={() => setCurrentModule('khaata')}
+            className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
+              currentModule === 'khaata' ? 'bg-neutral-800 text-white shadow-sm' : 'text-neutral-400'
+            }`}
+          >
+            <Wallet className="w-3.5 h-3.5 text-blue-400" /> Khaata
+          </button>
+        </div>
       </div>
 
       {/* MODULE 1: ROUTINE */}
       {currentModule === 'routine' && (
-        <>
-          <div className="grid grid-cols-3 bg-neutral-950 p-1 rounded-xl border border-white/5 text-[11px] font-semibold mb-5">
+        <div className="max-w-2xl lg:max-w-5xl mx-auto">
+          <div className="max-w-2xl mx-auto grid grid-cols-3 bg-neutral-950 p-1 rounded-xl border border-white/5 text-[11px] font-semibold mb-5">
             <button
               onClick={() => setActiveTab('today')}
               className={`py-1.5 rounded-lg transition ${activeTab === 'today' ? 'bg-neutral-800 text-amber-400' : 'text-neutral-500'}`}
@@ -1404,106 +1437,110 @@ export default function Home() {
           </div>
 
           {activeTab === 'today' && (
-            <>
-              <section className="grid grid-cols-3 gap-2 mb-5">
-                <div className="bg-neutral-900 border border-white/10 rounded-2xl p-2.5 flex flex-col justify-between">
-                  <span className="text-[10px] font-bold text-rose-400 flex items-center gap-1">
-                    <Heart className="w-3 h-3 fill-rose-500/20" /> Naam Jap
-                  </span>
-                  <span className="text-xs font-mono font-bold text-amber-400 my-1">{japCount}/108</span>
-                  <button 
-                    onClick={handleJapIncrement}
-                    className="w-full bg-white text-black text-[10px] font-bold py-1 rounded-lg active:scale-95 transition"
-                  >
-                    +1 Jap
-                  </button>
-                </div>
-
-                <div className="bg-neutral-900 border border-white/10 rounded-2xl p-2.5 flex flex-col justify-between">
-                  <span className="text-[10px] font-bold text-amber-400 flex items-center gap-1">
-                    <Code2 className="w-3 h-3" /> LeetCode
-                  </span>
-                  <input
-                    type="text"
-                    value={leetcodeUsername}
-                    onChange={(e) => setLeetcodeUsername(e.target.value)}
-                    placeholder="Handle"
-                    className="w-full bg-black/60 border border-white/10 rounded-lg px-1.5 py-1 text-[11px] text-neutral-200 focus:outline-none my-1"
-                  />
-                  <span className="text-[9px] text-neutral-500 text-center font-mono">IST Strict</span>
-                </div>
-
-                <div className="bg-neutral-900 border border-white/10 rounded-2xl p-2.5 flex flex-col justify-between">
-                  <span className="text-[10px] font-bold text-emerald-400 flex items-center gap-1">
-                    <GitBranch className="w-3 h-3" /> GitHub
-                  </span>
-                  <input
-                    type="text"
-                    value={githubUsername}
-                    onChange={(e) => setGithubUsername(e.target.value)}
-                    placeholder="Username"
-                    className="w-full bg-black/60 border border-white/10 rounded-lg px-1.5 py-1 text-[11px] text-neutral-200 focus:outline-none my-1"
-                  />
-                  <span className="text-[9px] text-neutral-500 text-center font-mono">Daily Push</span>
-                </div>
-              </section>
-
-              <form onSubmit={addTask} className="space-y-3 mb-6 bg-neutral-900/70 border border-white/10 p-3.5 rounded-3xl shadow-lg">
-                <input
-                  type="text"
-                  placeholder={`Task likho ya sidha "${category}" add karo...`}
-                  value={newTaskTitle}
-                  onChange={(e) => setNewTaskTitle(e.target.value)}
-                  className="w-full bg-black/50 border border-white/10 rounded-2xl px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
-                />
-
-                <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
-                  {MANUAL_CATEGORIES.map(cat => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setCategory(cat.label)}
-                      className={`px-2.5 py-1 rounded-xl whitespace-nowrap transition-all text-[11px] font-semibold ${
-                        category === cat.label 
-                          ? 'bg-amber-500 text-black shadow-md' 
-                          : 'bg-neutral-800 text-neutral-400 hover:text-white'
-                      }`}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Left Column on Desktop: Daily Trackers + Add Task Form */}
+              <div className="lg:col-span-5 space-y-5">
+                <section className="grid grid-cols-3 gap-2">
+                  <div className="bg-neutral-900 border border-white/10 rounded-2xl p-2.5 flex flex-col justify-between">
+                    <span className="text-[10px] font-bold text-rose-400 flex items-center gap-1">
+                      <Heart className="w-3 h-3 fill-rose-500/20" /> Naam Jap
+                    </span>
+                    <span className="text-xs font-mono font-bold text-amber-400 my-1">{japCount}/108</span>
+                    <button 
+                      onClick={handleJapIncrement}
+                      className="w-full bg-white text-black text-[10px] font-bold py-1 rounded-lg active:scale-95 transition"
                     >
-                      {cat.label}
+                      +1 Jap
                     </button>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="flex items-center gap-1.5 bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 text-neutral-300">
-                    <Calendar className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
-                    <input 
-                      type="date" 
-                      value={targetDate} 
-                      onChange={(e) => setTargetDate(e.target.value)}
-                      className="bg-transparent text-neutral-200 focus:outline-none w-full text-xs"
-                    />
                   </div>
-                  <div className="flex items-center gap-1.5 bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 text-neutral-300">
-                    <Clock className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
-                    <input 
-                      type="time" 
-                      value={dueTime} 
-                      onChange={(e) => setDueTime(e.target.value)}
-                      className="bg-transparent text-neutral-200 focus:outline-none w-full text-xs"
+
+                  <div className="bg-neutral-900 border border-white/10 rounded-2xl p-2.5 flex flex-col justify-between">
+                    <span className="text-[10px] font-bold text-amber-400 flex items-center gap-1">
+                      <Code2 className="w-3 h-3" /> LeetCode
+                    </span>
+                    <input
+                      type="text"
+                      value={leetcodeUsername}
+                      onChange={(e) => setLeetcodeUsername(e.target.value)}
+                      placeholder="Handle"
+                      className="w-full bg-black/60 border border-white/10 rounded-lg px-1.5 py-1 text-[11px] text-neutral-200 focus:outline-none my-1"
                     />
+                    <span className="text-[9px] text-neutral-500 text-center font-mono">IST Strict</span>
                   </div>
-                </div>
 
-                <button 
-                  type="submit" 
-                  className="w-full bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs py-2.5 rounded-2xl flex items-center justify-center gap-1.5 transition active:scale-95"
-                >
-                  <Plus className="w-4 h-4 stroke-[3]" /> Routine Me Shamil Karo
-                </button>
-              </form>
+                  <div className="bg-neutral-900 border border-white/10 rounded-2xl p-2.5 flex flex-col justify-between">
+                    <span className="text-[10px] font-bold text-emerald-400 flex items-center gap-1">
+                      <GitBranch className="w-3 h-3" /> GitHub
+                    </span>
+                    <input
+                      type="text"
+                      value={githubUsername}
+                      onChange={(e) => setGithubUsername(e.target.value)}
+                      placeholder="Username"
+                      className="w-full bg-black/60 border border-white/10 rounded-lg px-1.5 py-1 text-[11px] text-neutral-200 focus:outline-none my-1"
+                    />
+                    <span className="text-[9px] text-neutral-500 text-center font-mono">Daily Push</span>
+                  </div>
+                </section>
 
-              <div className="space-y-2.5">
+                <form onSubmit={addTask} className="space-y-3 bg-neutral-900/70 border border-white/10 p-3.5 rounded-3xl shadow-lg">
+                  <input
+                    type="text"
+                    placeholder={`Task likho ya sidha "${category}" add karo...`}
+                    value={newTaskTitle}
+                    onChange={(e) => setNewTaskTitle(e.target.value)}
+                    className="w-full bg-black/50 border border-white/10 rounded-2xl px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  />
+
+                  <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
+                    {MANUAL_CATEGORIES.map(cat => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setCategory(cat.label)}
+                        className={`px-2.5 py-1 rounded-xl whitespace-nowrap transition-all text-[11px] font-semibold ${
+                          category === cat.label 
+                            ? 'bg-amber-500 text-black shadow-md' 
+                            : 'bg-neutral-800 text-neutral-400 hover:text-white'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="flex items-center gap-1.5 bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 text-neutral-300">
+                      <Calendar className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                      <input 
+                        type="date" 
+                        value={targetDate} 
+                        onChange={(e) => setTargetDate(e.target.value)}
+                        className="bg-transparent text-neutral-200 focus:outline-none w-full text-xs"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5 bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 text-neutral-300">
+                      <Clock className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                      <input 
+                        type="time" 
+                        value={dueTime} 
+                        onChange={(e) => setDueTime(e.target.value)}
+                        className="bg-transparent text-neutral-200 focus:outline-none w-full text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <button 
+                    type="submit" 
+                    className="w-full bg-amber-500 hover:bg-amber-400 text-black font-bold text-xs py-2.5 rounded-2xl flex items-center justify-center gap-1.5 transition active:scale-95"
+                  >
+                    <Plus className="w-4 h-4 stroke-[3]" /> Routine Me Shamil Karo
+                  </button>
+                </form>
+              </div>
+
+              {/* Right Column on Desktop: Today's Focus List */}
+              <div className="lg:col-span-7 space-y-2.5">
                 <div className="flex items-center justify-between px-1">
                   <h3 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">Today's Focus</h3>
                   <span className="text-[10px] text-neutral-500 font-mono">Pending First</span>
@@ -1627,11 +1664,11 @@ export default function Home() {
                   );
                 })}
               </div>
-            </>
+            </div>
           )}
 
           {activeTab === 'upcoming' && (
-            <section className="space-y-2.5">
+            <section className="max-w-2xl mx-auto space-y-2.5">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-400 px-1">Scheduled Milestones</h3>
               {upcomingTasks.map(task => (
                 <div 
@@ -1652,7 +1689,7 @@ export default function Home() {
           )}
 
           {activeTab === 'history' && (
-            <section className="space-y-3">
+            <section className="max-w-2xl mx-auto space-y-3">
               <GrindMatrix tasks={tasks} todayStr={todayStr} currentStreak={9} />
 
               <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-400 px-1 pt-1">Completed History</h3>
@@ -1670,12 +1707,12 @@ export default function Home() {
               )}
             </section>
           )}
-        </>
+        </div>
       )}
 
       {/* MODULE 2: BAZAAR */}
       {currentModule === 'bazaar' && (
-        <section className="space-y-4">
+        <section className="max-w-2xl mx-auto space-y-4">
           <div className="flex items-center justify-between px-1">
             <div>
               <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
@@ -1740,146 +1777,161 @@ export default function Home() {
         </section>
       )}
 
-      {/* MODULE 3: KHAATA */}
+      {/* MODULE 3: KHAATA (Desktop Split Cockpit + Monthly Sync) */}
       {currentModule === 'khaata' && (
-        <section className="space-y-4">
-          <BikeVaultCard
-            logs={bikeSavingLogs}
-            onAddSaving={handleAddBikeSaving}
-            onDeleteSaving={deleteKhaataRecord}
-          />
+        <section className="max-w-2xl lg:max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          
+          {/* Left Column on Desktop: Bike Gullak + Financial Radar & Budget Meter */}
+          <div className="lg:col-span-5 space-y-4">
+            <BikeVaultCard
+              logs={bikeSavingLogs}
+              onAddSaving={handleAddBikeSaving}
+              onDeleteSaving={deleteKhaataRecord}
+            />
 
-          <MoneyRadarCard
-            currentMonthName={currentMonthName}
-            monthBikeSaved={monthBikeSaved}
-            monthKharcha={monthKharcha}
-            monthLena={monthLena}
-            monthDena={monthDena}
-            allTimeBikeSaved={allTimeBikeSaved}
-            allTimeKharcha={allTimeKharcha}
-            allTimeLena={allTimeLena}
-            allTimeDena={allTimeDena}
-          />
-
-          <div className="grid grid-cols-3 gap-2">
-            <div 
-              onClick={() => setKhaataType('lena')}
-              className={`bg-neutral-900/80 border rounded-2xl p-3 cursor-pointer transition active:scale-95 ${
-                khaataType === 'lena' ? 'border-emerald-500 shadow-lg shadow-emerald-500/10 ring-1 ring-emerald-500/50' : 'border-emerald-500/20'
-              }`}
-            >
-              <div className="flex items-center gap-1 text-emerald-400 text-[10px] font-bold mb-1">
-                <ArrowDownLeft className="w-3.5 h-3.5" /> Lena Hai
-              </div>
-              <span className="text-sm font-mono font-bold text-white">₹{allTimeLena}</span>
-            </div>
-
-            <div 
-              onClick={() => setKhaataType('dena')}
-              className={`bg-neutral-900/80 border rounded-2xl p-3 cursor-pointer transition active:scale-95 ${
-                khaataType === 'dena' ? 'border-rose-500 shadow-lg shadow-rose-500/10 ring-1 ring-rose-500/50' : 'border-rose-500/20'
-              }`}
-            >
-              <div className="flex items-center gap-1 text-rose-400 text-[10px] font-bold mb-1">
-                <ArrowUpRight className="w-3.5 h-3.5" /> Dena Hai
-              </div>
-              <span className="text-sm font-mono font-bold text-white">₹{allTimeDena}</span>
-            </div>
-
-            <div 
-              onClick={() => setKhaataType('kharcha')}
-              className={`bg-neutral-900/80 border rounded-2xl p-3 cursor-pointer transition active:scale-95 ${
-                khaataType === 'kharcha' ? 'border-amber-500 shadow-lg shadow-amber-500/10 ring-1 ring-amber-500/50' : 'border-amber-500/20'
-              }`}
-            >
-              <div className="flex items-center gap-1 text-amber-400 text-[10px] font-bold mb-1">
-                <Receipt className="w-3.5 h-3.5" /> Kharcha
-              </div>
-              <span className="text-sm font-mono font-bold text-amber-400">₹{allTimeKharcha}</span>
-            </div>
+            <MoneyRadarCard
+              viewMode={khaataViewMode}
+              onViewModeChange={setKhaataViewMode}
+              currentMonthName={currentMonthName}
+              monthBikeSaved={monthBikeSaved}
+              monthKharcha={monthKharcha}
+              monthLena={monthLena}
+              monthDena={monthDena}
+              allTimeBikeSaved={allTimeBikeSaved}
+              allTimeKharcha={allTimeKharcha}
+              allTimeLena={allTimeLena}
+              allTimeDena={allTimeDena}
+              monthlyBudget={monthlyBudget}
+              onUpdateMonthlyBudget={handleUpdateMonthlyBudget}
+            />
           </div>
 
-          <form onSubmit={addKhaataEntry} className="space-y-2.5 bg-neutral-900/60 border border-white/10 p-3.5 rounded-3xl">
-            <div className="text-[11px] font-bold text-neutral-400 px-1 flex items-center justify-between">
-              <span>Adding new entry for:</span>
-              <span className={`px-2 py-0.5 rounded-md font-mono ${
-                khaataType === 'lena' ? 'bg-emerald-500/20 text-emerald-400' :
-                khaataType === 'dena' ? 'bg-rose-500/20 text-rose-400' :
-                'bg-amber-500/20 text-amber-400'
-              }`}>
-                {khaataType === 'lena' ? 'Lena Hai (+)' : khaataType === 'dena' ? 'Dena Hai (-)' : 'Roz Ka Kharcha (💸)'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <input
-                type="text"
-                placeholder={khaataType === 'kharcha' ? 'Item (e.g. Petrol, Chai)...' : 'Kiska naam hai?...'}
-                value={khaataName}
-                onChange={(e) => setKhaataName(e.target.value)}
-                className="bg-black/50 border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none"
-              />
-              <input
-                type="number"
-                placeholder="Rupaye ₹ (e.g. 350)"
-                value={khaataAmount}
-                onChange={(e) => setKhaataAmount(e.target.value)}
-                className="bg-black/50 border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none font-mono"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="flex items-center gap-1 bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 text-neutral-400">
-                <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span className="text-[11px] font-mono text-neutral-200">Auto: {getDeviceDate()}</span>
+          {/* Right Column on Desktop: Summary Cards + Entry Form + Filtered Records */}
+          <div className="lg:col-span-7 space-y-4">
+            <div className="grid grid-cols-3 gap-2">
+              <div 
+                onClick={() => setKhaataType('lena')}
+                className={`bg-neutral-900/80 border rounded-2xl p-3 cursor-pointer transition active:scale-95 ${
+                  khaataType === 'lena' ? 'border-emerald-500 shadow-lg shadow-emerald-500/10 ring-1 ring-emerald-500/50' : 'border-emerald-500/20'
+                }`}
+              >
+                <div className="flex items-center justify-between text-emerald-400 text-[10px] font-bold mb-1">
+                  <span className="flex items-center gap-1"><ArrowDownLeft className="w-3.5 h-3.5" /> Lena Hai</span>
+                </div>
+                <span className="text-sm font-mono font-bold text-white">₹{displayedLena.toLocaleString('en-IN')}</span>
               </div>
-              <input
-                type="text"
-                placeholder="Note / Category (Optional)..."
-                value={khaataNote}
-                onChange={(e) => setKhaataNote(e.target.value)}
-                className="bg-black/50 border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none"
-              />
-            </div>
 
-            <button
-              type="submit"
-              className={`w-full font-bold text-xs py-2.5 rounded-xl transition active:scale-95 ${
-                khaataType === 'lena'
-                  ? 'bg-emerald-500 hover:bg-emerald-400 text-black'
-                  : khaataType === 'dena'
-                  ? 'bg-rose-500 hover:bg-rose-400 text-white'
-                  : 'bg-amber-500 hover:bg-amber-400 text-black'
-              }`}
-            >
-              {khaataType === 'lena' ? 'Lena Hai Me Save Karo ✓' : khaataType === 'dena' ? 'Dena Hai Me Save Karo ✓' : 'Kharcha Note Karo 💸'}
-            </button>
-          </form>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between px-1">
-              <h3 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
-                Showing: {khaataType === 'lena' ? 'Lena Hai Records' : khaataType === 'dena' ? 'Dena Hai Records' : 'Kharcha Expenses'}
-              </h3>
-              <span className="text-[10px] text-neutral-400 font-mono">Tap card above to switch</span>
-            </div>
-
-            {ledgerOnlyRecords.filter(r => {
-              const isKharcha = r.note?.startsWith(KHARCHA_TAG);
-              if (khaataType === 'kharcha') return isKharcha && !r.is_settled;
-              return !isKharcha && r.type === khaataType && !r.is_settled;
-            }).length === 0 ? (
-              <div className="text-center py-10 bg-neutral-900/30 border border-white/5 rounded-3xl">
-                <p className="text-xs text-neutral-500">Is category me koi active record nahi hai!</p>
+              <div 
+                onClick={() => setKhaataType('dena')}
+                className={`bg-neutral-900/80 border rounded-2xl p-3 cursor-pointer transition active:scale-95 ${
+                  khaataType === 'dena' ? 'border-rose-500 shadow-lg shadow-rose-500/10 ring-1 ring-rose-500/50' : 'border-rose-500/20'
+                }`}
+              >
+                <div className="flex items-center justify-between text-rose-400 text-[10px] font-bold mb-1">
+                  <span className="flex items-center gap-1"><ArrowUpRight className="w-3.5 h-3.5" /> Dena Hai</span>
+                </div>
+                <span className="text-sm font-mono font-bold text-white">₹{displayedDena.toLocaleString('en-IN')}</span>
               </div>
-            ) : (
-              ledgerOnlyRecords
-                .filter(r => {
-                  const isKharcha = r.note?.startsWith(KHARCHA_TAG);
-                  if (khaataType === 'kharcha') return isKharcha && !r.is_settled;
-                  return !isKharcha && r.type === khaataType && !r.is_settled;
-                })
-                .map(record => {
+
+              <div 
+                onClick={() => setKhaataType('kharcha')}
+                className={`bg-neutral-900/80 border rounded-2xl p-3 cursor-pointer transition active:scale-95 ${
+                  khaataType === 'kharcha' ? 'border-amber-500 shadow-lg shadow-amber-500/10 ring-1 ring-amber-500/50' : 'border-amber-500/20'
+                }`}
+              >
+                <div className="flex items-center justify-between text-amber-400 text-[10px] font-bold mb-1">
+                  <span className="flex items-center gap-1"><Receipt className="w-3.5 h-3.5" /> Kharcha</span>
+                  <span className="text-[8px] font-mono text-neutral-400 uppercase">
+                    {khaataViewMode === 'month' ? currentMonthName.split(' ')[0] : 'All'}
+                  </span>
+                </div>
+                <span className="text-sm font-mono font-bold text-amber-400">₹{displayedKharcha.toLocaleString('en-IN')}</span>
+              </div>
+            </div>
+
+            <form onSubmit={addKhaataEntry} className="space-y-2.5 bg-neutral-900/60 border border-white/10 p-3.5 rounded-3xl">
+              <div className="text-[11px] font-bold text-neutral-400 px-1 flex items-center justify-between">
+                <span>Adding new entry for:</span>
+                <span className={`px-2 py-0.5 rounded-md font-mono ${
+                  khaataType === 'lena' ? 'bg-emerald-500/20 text-emerald-400' :
+                  khaataType === 'dena' ? 'bg-rose-500/20 text-rose-400' :
+                  'bg-amber-500/20 text-amber-400'
+                }`}>
+                  {khaataType === 'lena' ? 'Lena Hai (+)' : khaataType === 'dena' ? 'Dena Hai (-)' : 'Roz Ka Kharcha (💸)'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <input
+                  type="text"
+                  placeholder={khaataType === 'kharcha' ? 'Item (e.g. Petrol, Chai)...' : 'Kiska naam hai?...'}
+                  value={khaataName}
+                  onChange={(e) => setKhaataName(e.target.value)}
+                  className="bg-black/50 border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none"
+                />
+                <input
+                  type="number"
+                  step="any"
+                  placeholder="Rupaye ₹ (e.g. 350)"
+                  value={khaataAmount}
+                  onChange={(e) => setKhaataAmount(e.target.value)}
+                  className="bg-black/50 border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none font-mono"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="flex items-center gap-1.5 bg-black/50 border border-white/10 rounded-xl px-2.5 py-2 text-neutral-300">
+                  <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <input
+                    type="date"
+                    value={khaataDueDate}
+                    onChange={(e) => setKhaataDueDate(e.target.value)}
+                    className="bg-transparent text-neutral-200 focus:outline-none w-full text-[11px] font-mono"
+                  />
+                </div>
+                <input
+                  type="text"
+                  placeholder="Note / Category (Optional)..."
+                  value={khaataNote}
+                  onChange={(e) => setKhaataNote(e.target.value)}
+                  className="bg-black/50 border border-white/10 rounded-xl px-3 py-2 text-white focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className={`w-full font-bold text-xs py-2.5 rounded-xl transition active:scale-95 ${
+                  khaataType === 'lena'
+                    ? 'bg-emerald-500 hover:bg-emerald-400 text-black'
+                    : khaataType === 'dena'
+                    ? 'bg-rose-500 hover:bg-rose-400 text-white'
+                    : 'bg-amber-500 hover:bg-amber-400 text-black'
+                }`}
+              >
+                {khaataType === 'lena' ? 'Lena Hai Me Save Karo ✓' : khaataType === 'dena' ? 'Dena Hai Me Save Karo ✓' : 'Kharcha Note Karo 💸'}
+              </button>
+            </form>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  {khaataType === 'lena' ? 'Lena Hai' : khaataType === 'dena' ? 'Dena Hai' : 'Kharcha'} ({khaataViewMode === 'month' ? currentMonthName : 'All Time'})
+                </h3>
+                <span className="text-[10px] text-neutral-400 font-mono">
+                  {filteredKhaataList.length} {filteredKhaataList.length === 1 ? 'record' : 'records'}
+                </span>
+              </div>
+
+              {filteredKhaataList.length === 0 ? (
+                <div className="text-center py-10 bg-neutral-900/30 border border-white/5 rounded-3xl">
+                  <p className="text-xs text-neutral-500">
+                    {khaataViewMode === 'month'
+                      ? `${currentMonthName} me is category ka koi entry nahi hai!`
+                      : 'Is category me koi active record nahi hai!'}
+                  </p>
+                </div>
+              ) : (
+                filteredKhaataList.map(record => {
                   const isKharcha = record.note?.startsWith(KHARCHA_TAG);
                   const cleanNote = isKharcha ? record.note?.replace(KHARCHA_TAG, '').trim() : record.note;
                   const isOverdue = !isKharcha && record.due_date && record.due_date < todayStr && !record.is_settled;
@@ -1920,7 +1972,7 @@ export default function Home() {
                           )}
                         </div>
                         <div className="flex items-center gap-2 mt-1 text-[10px] text-neutral-400 font-mono">
-                          <span className="text-white font-bold">₹{record.amount}</span>
+                          <span className="text-white font-bold">₹{Number(record.amount).toLocaleString('en-IN')}</span>
                           {record.due_date && <span>• {isKharcha ? 'Date:' : 'Due:'} {record.due_date}</span>}
                           {cleanNote && <span className="truncate max-w-[140px]">• "{cleanNote}"</span>}
                         </div>
@@ -1955,11 +2007,13 @@ export default function Home() {
                     </div>
                   );
                 })
-            )}
+              )}
+            </div>
           </div>
         </section>
       )}
 
+      {/* Edit Khaata Modal */}
       {editingKhaata && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4 animate-in fade-in">
           <div className="bg-neutral-900 border border-white/15 w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl">
@@ -1975,7 +2029,7 @@ export default function Home() {
             <div className="bg-neutral-950/80 border border-amber-500/20 p-3 rounded-2xl space-y-2">
               <div className="flex justify-between items-center text-[11px]">
                 <span className="text-neutral-400 font-semibold">Partial Payment / Hisaab Adjust</span>
-                <span className="text-amber-400 font-mono font-bold">Remaining: ₹{editingKhaata.amount}</span>
+                <span className="text-amber-400 font-mono font-bold">Remaining: ₹{Number(editingKhaata.amount).toLocaleString('en-IN')}</span>
               </div>
               <div className="flex gap-2">
                 <input
@@ -2017,6 +2071,7 @@ export default function Home() {
                   <label className="text-neutral-400 block mb-1">Current Amount (₹)</label>
                   <input 
                     type="number" 
+                    step="any"
                     value={editingKhaata.amount} 
                     onChange={(e) => setEditingKhaata({ ...editingKhaata, amount: parseFloat(e.target.value) || 0 })}
                     className="w-full bg-black/60 border border-white/10 rounded-xl px-2.5 py-2 text-white focus:outline-none font-mono"
@@ -2079,6 +2134,7 @@ export default function Home() {
         </div>
       )}
 
+      {/* Edit Task Modal */}
       {editingTask && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4">
           <div className="bg-neutral-900 border border-white/15 w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl">
@@ -2169,7 +2225,7 @@ export default function Home() {
         </div>
       )}
 
-      {/* 🤖 SARTHI Voice Assistant Modal */}
+      {/* SARTHI Voice Assistant Modal */}
       <VoiceAssistantModal
         isOpen={isVoiceAssistantOpen}
         onClose={() => setIsVoiceAssistantOpen(false)}
@@ -2215,7 +2271,7 @@ export default function Home() {
         }}
       />
 
-      {/* 🌙 Night Debrief & Kal Ka Auto-Planner Modal */}
+      {/* Night Debrief & Kal Ka Auto-Planner Modal */}
       <NightDebriefModal
         isOpen={isNightDebriefOpen}
         onClose={() => setIsNightDebriefOpen(false)}
@@ -2231,6 +2287,20 @@ export default function Home() {
           updateStreakShields(streakShields - 1);
           triggerBanner('Shield Consumed 🛡️', 'Aaj ka streak secure kar diya gaya hai!', 'success');
         }}
+      />
+
+      {/* Standby Desk HUD */}
+      <DeskHudModal
+        isOpen={isDeskHudOpen}
+        onClose={() => setIsDeskHudOpen(false)}
+        tasks={tasks}
+        todayStr={todayStr}
+        japCount={japCount}
+        streakCount={9}
+        streakShields={streakShields}
+        totalBikeSaved={allTimeBikeSaved}
+        onToggleTask={toggleGeneralTask}
+        onIncrementJap={handleJapIncrement}
       />
 
       <InstantDropModal
@@ -2257,21 +2327,6 @@ export default function Home() {
         onCompleteTask={() => {
           if (focusTask) toggleGeneralTask(focusTask);
         }}
-      />
-
-
-      {/* 🖥️ Standby Desk HUD */}
-      <DeskHudModal
-        isOpen={isDeskHudOpen}
-        onClose={() => setIsDeskHudOpen(false)}
-        tasks={tasks}
-        todayStr={todayStr}
-        japCount={japCount}
-        streakCount={9}
-        streakShields={streakShields}
-        totalBikeSaved={allTimeBikeSaved}
-        onToggleTask={toggleGeneralTask}
-        onIncrementJap={handleJapIncrement}
       />
 
     </main>
